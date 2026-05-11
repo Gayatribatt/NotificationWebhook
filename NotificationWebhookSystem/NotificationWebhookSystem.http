@@ -1,0 +1,6 @@
+@NotificationWebhookSystem_HostAddress = http://localhost:5149
+
+GET {{NotificationWebhookSystem_HostAddress}}/weatherforecast/
+Accept: application/json
+
+###

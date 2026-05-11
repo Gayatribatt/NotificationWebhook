@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Webhook Admin</title>
+  <style>
+    :root { color-scheme: light dark; font-family: "Segoe UI", Arial, sans-serif; }
+    body { margin: 0; background: #f6f7f9; color: #17202a; }
+    header { background: #0f766e; color: white; padding: 22px 32px; }
+    main { max-width: 1180px; margin: 0 auto; padding: 24px; }
+    .toolbar { display: flex; gap: 12px; align-items: end; flex-wrap: wrap; margin-bottom: 18px; }
+    label { display: grid; gap: 6px; font-size: 13px; font-weight: 600; }
+    input, select, button { border: 1px solid #ccd3da; border-radius: 6px; padding: 9px 10px; font: inherit; }
+    button { background: #0f766e; color: white; border-color: #0f766e; cursor: pointer; }
+    button.secondary { background: #ffffff; color: #0f766e; }
+    table { width: 100%; border-collapse: collapse; background: white; border: 1px solid #d8dee5; }
+    th, td { padding: 12px; border-bottom: 1px solid #e7ebef; text-align: left; vertical-align: top; }
+    th { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: #586575; background: #f1f4f7; }
+    code { white-space: pre-wrap; word-break: break-word; font-size: 12px; }
+    .status { font-weight: 700; }
+    .empty { padding: 24px; background: white; border: 1px solid #d8dee5; }
+    @media (prefers-color-scheme: dark) {
+      body { background: #101418; color: #ecf0f3; }
+      table, .empty, button.secondary { background: #171d23; }
+      th { background: #202832; color: #bcc7d2; }
+      td, th, table, .empty, input, select { border-color: #2c3642; }
+      input, select { background: #111820; color: #ecf0f3; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Notification Webhook Admin</h1>
+  </header>
+  <main>
+    <section class="toolbar">
+      <label>Admin API Key <input id="adminKey" value="dev-admin-key"></label>
+      <label>Status
+        <select id="status">
+          <option value="">All</option>
+          <option>Queued</option>
+          <option>Processing</option>
+          <option>Processed</option>
+          <option>Failed</option>
+          <option>DeadLetter</option>
+        </select>
+      </label>
+      <label>Source <input id="source" placeholder="GitHub"></label>
+      <button id="refresh">Refresh</button>
+      <button id="sendSample" class="secondary">Send Sample</button>
+    </section>
+    <div id="content" class="empty">Loading...</div>
+  </main>
+  <script>
+    const content = document.querySelector("#content");
+    const adminKey = document.querySelector("#adminKey");
+    const status = document.querySelector("#status");
+    const source = document.querySelector("#source");
+
+    async function loadEvents() {
+      const params = new URLSearchParams();
+      if (status.value) params.set("status", status.value);
+      if (source.value) params.set("source", source.value);
+
+      const response = await fetch(`/api/admin/webhook-events?${params}`, {
+        headers: { "X-Admin-Api-Key": adminKey.value }
+      });
+
+      if (!response.ok) {
+        content.className = "empty";
+        content.textContent = `Request failed: ${response.status}`;
+        return;
+      }
+
+      const data = await response.json();
+      if (!data.items.length) {
+        content.className = "empty";
+        content.textContent = "No webhook events found.";
+        return;
+      }
+
+      content.className = "";
+      content.innerHTML = `
+        <table>
+          <thead><tr><th>Created</th><th>Source</th><th>Type</th><th>Status</th><th>Retries</th><th>Payload</th><th>Action</th></tr></thead>
+          <tbody>
+            ${data.items.map(item => `
+              <tr>
+                <td>${new Date(item.createdAt).toLocaleString()}</td>
+                <td>${escapeHtml(item.source)}</td>
+                <td>${escapeHtml(item.eventType)}</td>
+                <td class="status">${item.status}</td>
+                <td>${item.retryCount}/${item.maxRetries}</td>
+                <td><code>${escapeHtml(item.payload)}</code></td>
+                <td><button onclick="retryEvent('${item.eventId}')">Retry</button></td>
+              </tr>`).join("")}
+          </tbody>
+        </table>`;
+    }
+
+    async function retryEvent(id) {
+      await fetch(`/api/admin/webhook-events/${id}/retry`, {
+        method: "POST",
+        headers: { "X-Admin-Api-Key": adminKey.value }
+      });
+      await loadEvents();
+    }
+
+    async function sendSample() {
+      await fetch("/api/webhooks/receive", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Webhook-Api-Key": "dev-webhook-key"
+        },
+        body: JSON.stringify({
+          source: "GitHub",
+          eventType: "issue.opened",
+          payload: { repository: "demo/repo", issueNumber: 42, title: "Sample webhook" }
+        })
+      });
+      setTimeout(loadEvents, 700);
+    }
+
+    function escapeHtml(value) {
+      return String(value).replace(/[&<>"']/g, char => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#039;"
+      }[char]));
+    }
+
+    document.querySelector("#refresh").addEventListener("click", loadEvents);
+    document.querySelector("#sendSample").addEventListener("click", sendSample);
+    loadEvents();
+  </script>
+</body>
+</html>
